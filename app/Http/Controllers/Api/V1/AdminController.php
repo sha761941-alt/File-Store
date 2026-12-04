@@ -763,8 +763,62 @@ class AdminController extends Controller
 
     public function payments()
     {
-        $payments = Payment::query()->with(['user:id,name,email', 'order:id,status,total_amount,discount_amount'])->latest()->paginate(25);
+        $payments = Payment::query()
+            ->with(['user:id,name,email', 'reviewer:id,name,email', 'order:id,status,total_amount,discount_amount'])
+            ->where('gateway', 'manual_usdt_bep20')
+            ->latest()->paginate(25);
         return response()->json(['data' => $payments->items(), 'meta' => $this->paginationMeta($payments)]);
+    }
+
+    public function reviewBep20Payment(Request $request, int $id)
+    {
+        $data = $request->validate([
+            'decision' => ['required', Rule::in(['approve', 'reject'])],
+            'review_note' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        return DB::transaction(function () use ($request, $id, $data) {
+            $payment = Payment::query()->with('order')->lockForUpdate()->findOrFail($id);
+            if ($payment->gateway !== 'manual_usdt_bep20' || !$payment->order) {
+                return response()->json(['message' => 'BEP20 payment not found.'], 404);
+            }
+            if ($payment->review_status === 'approved' || $payment->order->status === 'paid') {
+                return response()->json(['message' => 'This payment is already approved.'], 409);
+            }
+            if ($data['decision'] === 'approve' && (!$payment->receipt_path || !$payment->tx_hash)) {
+                return response()->json(['message' => 'A receipt and transaction hash are required before approval.'], 422);
+            }
+
+            $approved = $data['decision'] === 'approve';
+            $payment->update([
+                'review_status' => $approved ? 'approved' : 'rejected',
+                'status' => $approved ? 'completed' : 'failed',
+                'reviewed_by' => $request->user()->id,
+                'reviewed_at' => now(),
+                'review_note' => $data['review_note'] ?? null,
+                'paid_at' => $approved ? now() : null,
+            ]);
+
+            if ($approved) {
+                $payment->order->markAsPaid('manual_usdt_bep20', (string) $payment->tx_hash);
+            } else {
+                $payment->order->update(['status' => 'failed']);
+            }
+
+            return response()->json([
+                'message' => $approved ? 'Payment approved. Order downloads are now unlocked.' : 'Payment rejected.',
+                'data' => $payment->fresh()->load(['user:id,name,email', 'reviewer:id,name,email', 'order']),
+            ]);
+        });
+    }
+
+    public function downloadBep20Receipt(int $id)
+    {
+        $payment = Payment::query()->where('gateway', 'manual_usdt_bep20')->findOrFail($id);
+        if (!$payment->receipt_path || !Storage::disk('private')->exists($payment->receipt_path)) {
+            return response()->json(['message' => 'Receipt file not found.'], 404);
+        }
+        return Storage::disk('private')->download($payment->receipt_path);
     }
 
     public function settings()
