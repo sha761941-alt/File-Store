@@ -159,8 +159,16 @@ class CheckoutController extends Controller
     private function createBep20Order(Cart $cart, int $userId, int $subtotal, int $discount, int $amount)
     {
         $address = (string) env('USDT_BEP20_RECEIVING_ADDRESS', '');
+        $tomanPerUsdt = (float) env('USDT_BEP20_TOMAN_PER_USDT', 0);
         if (!preg_match('/^0x[a-fA-F0-9]{40}$/', $address)) {
             return response()->json(['message' => 'USDT BEP20 receiving address is not configured.'], 503);
+        }
+        if ($tomanPerUsdt <= 0) {
+            return response()->json(['message' => 'Set USDT_BEP20_TOMAN_PER_USDT in the server environment before accepting USDT payments.'], 503);
+        }
+        $amountUsdt = round($amount / $tomanPerUsdt, 2);
+        if ($amountUsdt <= 0) {
+            return response()->json(['message' => 'Calculated USDT amount is invalid.'], 422);
         }
 
         $order = DB::transaction(function () use ($cart, $userId, $subtotal, $discount, $amount) {
@@ -194,7 +202,7 @@ class CheckoutController extends Controller
         });
 
         return response()->json(['message' => 'USDT BEP20 order created. Submit receipt and transaction hash for review.', 'data' => [
-            'order_id' => $order->id, 'amount' => $amount, 'currency' => 'USDT',
+            'order_id' => $order->id, 'amount' => $amountUsdt, 'currency' => 'USDT', 'local_amount_toman' => $amount,
             'network' => 'BNB Smart Chain (BEP20)', 'chain_id' => 56,
             'receiving_address' => $address, 'payment_status' => 'pending',
             'receipt_endpoint' => '/api/v1/orders/'.$order->id.'/payment-receipt',
