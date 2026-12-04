@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, ArrowLeft, BookOpen, Check, ClipboardList, Eye, FilePlus2, FileText, LayoutDashboard, MessageSquareText, Paperclip, Pencil, Plus, Search, Settings2, ShieldCheck, Ticket, Trash2, UploadCloud, Users, X, XCircle } from 'lucide-react';
+import { Activity, ArrowLeft, BookOpen, Check, ClipboardList, Eye, FilePlus2, FileText, LayoutDashboard, MessageSquareText, Paperclip, Pencil, Plus, Search, Settings2, ShieldCheck, Ticket, Trash2, UploadCloud, Users, X, XCircle, Wallet } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useStore } from '../StoreContext';
 import PagesEditor from '../components/PagesEditor';
@@ -33,6 +33,7 @@ type AdminReview = {
 type ReviewFilter = 'all' | 'pending' | 'approved' | 'rejected';
 type ReviewTypeFilter = 'all' | 'comment' | 'question' | 'reply';
 type AdminFile = { id: number; name: string; type: string; size_label?: string };
+type AdminPayment = { id: number; amount: number; status: string; review_status: string; tx_hash?: string | null; receipt_path?: string | null; review_note?: string | null; created_at?: string; user?: { name?: string; email?: string }; order?: { id: number; status: string; total_amount: number; discount_amount: number } };
 
 const emptyForm = (): ProductForm => ({ title: '', slug: '', category_id: String(demoCategories[0]?.id ?? 1), original_price: '', price: '', cover_url: '', description: '', status: 'active' });
 
@@ -85,6 +86,23 @@ export default function AdminPage() {
         : (await api.get(`/admin/products/${productId}/files`)).data.data as AdminFile[];
     },
   });
+  const paymentsQuery = useQuery<AdminPayment[]>({
+    queryKey: ['admin-bep20-payments'],
+    enabled: user?.role === 'admin' && tab === 'payments' && !demoMode,
+    refetchInterval: tab === 'payments' ? 30000 : false,
+    queryFn: async () => (await api.get('/admin/payments')).data.data as AdminPayment[],
+  });
+  const reviewPayment = useMutation({
+    mutationFn: async ({ id, decision }: { id: number; decision: 'approve' | 'reject' }) =>
+      api.post(`/admin/payments/${id}/review`, { decision }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['admin-bep20-payments'] });
+      await queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+      setNotice('Payment review updated.');
+    },
+    onError: (error) => setNotice(apiErrorMessage(error, 'Payment review failed.')),
+  });
+
   const reviewsQuery = useQuery<AdminReview[]>({
     queryKey: ['admin-reviews'],
     enabled: user?.role === 'admin' && tab === 'reviews',
@@ -416,6 +434,7 @@ export default function AdminPage() {
           <button onClick={() => setTab('tickets')} className={tab === 'tickets' ? 'active' : ''}><Ticket size={17} /> پشتیبانی <span className="sidebar-count">{stats.open_tickets.toLocaleString('fa-IR')}</span></button>
           <button onClick={() => setTab('pages')} className={tab === 'pages' ? 'active' : ''}><FileText size={17} /> صفحه‌های ثابت</button>
           <button onClick={() => setTab('reviews')} className={tab === 'reviews' ? 'active' : ''}><MessageSquareText size={17} /> دیدگاه‌ها <span>{stats.pending_reviews.toLocaleString('fa-IR')}</span></button>
+          <button onClick={() => setTab('payments')} className={tab === 'payments' ? 'active' : ''}><Wallet size={17} /> USDT Payments</button>
           <div className="admin-sidebar-rule" /><div className="admin-sidebar-label">حساب</div>
           <Link to="/account"><Settings2 size={17} /> حساب کاربری <ArrowLeft size={14} /></Link>
           <div className="admin-sidebar-note"><Activity size={17} /><span><b>همه‌چیز رو به راه است</b><small>سرویس فروشگاه فعال است.</small></span></div>
@@ -433,6 +452,24 @@ export default function AdminPage() {
           {tab === 'tickets' && <AdminTickets initialSearch={ticketSeed} key={ticketSeed} />}
 
           {tab === 'users' && <AdminUsers onOpenTickets={(email) => { setTicketSeed(email); setTab('tickets'); }} />}
+
+          {tab === 'payments' && <div className="admin-panel">
+            <div className="admin-panel-heading"><div><h2>USDT BEP20 payments</h2><p>Review customer receipts and approve or reject each submitted transaction.</p></div><span className="admin-table-count">{(paymentsQuery.data ?? []).length} payments</span></div>
+            {paymentsQuery.isLoading ? <p className="admin-file-empty">Loading payments…</p> : (paymentsQuery.data ?? []).length === 0 ? <p className="admin-file-empty">No USDT BEP20 submissions yet.</p> : <div className="admin-review-list">
+              {paymentsQuery.data!.map((payment) => <article key={payment.id}>
+                <div className="review-avatar"><Wallet size={18} /></div>
+                <div><b>Order #{payment.order?.id ?? '—'} · {payment.user?.name ?? payment.user?.email ?? 'Customer'}</b>
+                  <div className="review-stars"><span>{formatPrice(payment.amount)}</span><span>· {payment.review_status}</span></div>
+                  <p style={{ overflowWrap: 'anywhere' }}>{payment.tx_hash ?? 'Transaction hash not submitted'}</p>
+                  {payment.receipt_path && <a className="review-image-link" href={`/api/v1/admin/payments/${payment.id}/receipt`} target="_blank" rel="noreferrer"><Paperclip size={13} /> View receipt</a>}
+                </div>
+                <div className="admin-review-actions"><span className={`ticket-status ${payment.review_status === 'approved' ? 'approved' : payment.review_status === 'rejected' ? 'rejected' : 'pending'}`}>{payment.review_status}</span>
+                  {payment.review_status !== 'approved' && <button className="review-action approve" title="Approve payment and unlock order" disabled={reviewPayment.isPending || !payment.tx_hash || !payment.receipt_path} onClick={() => reviewPayment.mutate({ id: payment.id, decision: 'approve' })}><Check size={15} /></button>}
+                  {payment.review_status !== 'approved' && <button className="review-action reject" title="Reject payment" disabled={reviewPayment.isPending} onClick={() => reviewPayment.mutate({ id: payment.id, decision: 'reject' })}><XCircle size={15} /></button>}
+                </div>
+              </article>)}
+            </div>}
+          </div>}
 
           {tab === 'reviews' && <div className="admin-panel"><div className="admin-panel-heading"><div><h2>دیدگاه‌ها و پرسش و پاسخ</h2><p>هر دیدگاه، پرسش، پاسخ یا ویرایشی تا پیش از تأیید شما در فروشگاه نمایش داده نمی‌شود.</p></div><span className="admin-table-count">{reviews.length.toLocaleString('fa-IR')} مورد</span></div>
             <div className="admin-review-filters">
