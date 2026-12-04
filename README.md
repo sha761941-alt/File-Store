@@ -671,6 +671,26 @@ Customers can enable reminders under **Account → Profile**. Only verified cust
 - **Automated tests for the newest features are still missing.** Ticket threads, the visit tracker, and comment moderation are covered by manual checks and type checking, not by feature tests.
 - **Chart data depends on real activity.** Visit charts start filling only after the new `page_views` table exists and storefront traffic is recorded.
 
+## AHMEDxALGO USDT BEP20 payments
+
+The storefront supports manual USDT payments on BNB Smart Chain (BEP20). Customers create an order, send the displayed USDT amount, and submit a receipt image/PDF plus the BSC transaction hash. An administrator reviews the submission in **Admin → USDT Payments**. Approving marks the order paid and unlocks its protected downloads; rejecting keeps downloads locked.
+
+Configure these server-side values in the production `.env` file (never commit production secrets):
+
+```dotenv
+APP_NAME=AHMEDxALGO
+USDT_BEP20_ENABLED=true
+USDT_BEP20_NETWORK=bep20
+USDT_BEP20_CHAIN_ID=56
+USDT_BEP20_TOKEN_SYMBOL=USDT
+USDT_BEP20_RECEIVING_ADDRESS=0x672edaf4435550ac20645714f6B97fcc365974De
+USDT_BEP20_TOMAN_PER_USDT=YOUR_CURRENT_TOMAN_PER_USDT_RATE
+```
+
+Set `USDT_BEP20_TOMAN_PER_USDT` to the current Toman value of one USDT. Checkout is intentionally disabled until this positive rate is configured; the application must not guess an exchange rate. Never add a wallet private key or recovery phrase. After deploying, run `php artisan migrate --force`. Receipt files are stored on the private disk and are only served through the authenticated admin receipt route.
+
+**Important:** This is admin-reviewed payment, not automatic on-chain verification. A receipt or transaction hash alone is not proof of payment; the admin must independently verify the transaction on BNB Smart Chain before approving.
+
 ## Project structure
 
 ```text
