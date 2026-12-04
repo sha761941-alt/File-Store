@@ -4,7 +4,7 @@ import { api, apiErrorMessage, demoMode, requestCsrfCookie } from './lib/api';
 import { demoAdmin, demoOwnedProductIds, demoUser } from './data/demo';
 import type { Cart, Product, User } from './types';
 
-type CheckoutResult = { redirect?: string; orderId?: number | string; paid?: boolean };
+type CheckoutResult = { redirect?: string; orderId?: number | string; paid?: boolean; payment?: { amount: number; currency: string; network: string; receiving_address: string; receipt_endpoint: string } };
 type Theme = 'light' | 'dark';
 
 type StoreContextValue = {
@@ -28,7 +28,7 @@ type StoreContextValue = {
   removeFromCart: (id: number | string) => Promise<void>;
   applyCoupon: (code: string) => Promise<void>;
   removeCoupon: () => Promise<void>;
-  checkout: (method: 'zarinpal' | 'wallet') => Promise<CheckoutResult>;
+  checkout: (method: 'zarinpal' | 'wallet' | 'usdt_bep20') => Promise<CheckoutResult>;
 };
 
 const emptyCart: Cart = { items: [], items_count: 0, subtotal: 0, discount: 0, coupon_code: null, total: 0 };
@@ -311,7 +311,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setCart(normalizeCart(response.data.data));
   }, [cart]);
 
-  const checkout = useCallback(async (method: 'zarinpal' | 'wallet'): Promise<CheckoutResult> => {
+  const checkout = useCallback(async (method: 'zarinpal' | 'wallet' | 'usdt_bep20'): Promise<CheckoutResult> => {
     if (!demoMode && !user) {
       setLoginOpen(true);
       throw new Error('برای ادامه‌ی خرید وارد حساب کاربری شوید.');
@@ -342,6 +342,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (result.payment_url) return { redirect: result.payment_url, orderId: result.order_id };
     setCart(emptyCart);
     await refreshLibrary();
+    if (method === 'usdt_bep20') return { orderId: result.order_id, paid: false, payment: result };
     return { orderId: result.order_id, paid: result.status === 'paid' };
   }, [cart, user, refreshLibrary, refreshCart]);
 
