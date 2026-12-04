@@ -19,7 +19,7 @@ class CheckoutController extends Controller
     public function store(Request $request, PaymentService $paymentService)
     {
         $data = $request->validate([
-            'payment_method' => ['required', 'in:zarinpal,wallet'],
+            'payment_method' => ['required', 'in:zarinpal,wallet,usdt_bep20'],
         ]);
 
         $user = $request->user();
@@ -82,6 +82,9 @@ class CheckoutController extends Controller
 
         if ($data['payment_method'] === 'wallet') {
             return $this->payWithWallet($cart, $user->id, $subtotal, $discount, $amount);
+        }
+        if ($data['payment_method'] === 'usdt_bep20') {
+            return $this->createBep20Order($cart, $user->id, $subtotal, $discount, $amount);
         }
 
         if (empty(config('services.zarinpal.merchant_id'))) {
@@ -151,6 +154,74 @@ class CheckoutController extends Controller
                 'payment_url' => $payment['payment_url'],
             ],
         ], 201);
+    }
+
+    private function createBep20Order(Cart $cart, int $userId, int $subtotal, int $discount, int $amount)
+    {
+        $address = (string) env('USDT_BEP20_RECEIVING_ADDRESS', '');
+        if (!preg_match('/^0x[a-fA-F0-9]{40}$/', $address)) {
+            return response()->json(['message' => 'USDT BEP20 receiving address is not configured.'], 503);
+        }
+
+        $order = DB::transaction(function () use ($cart, $userId, $subtotal, $discount, $amount) {
+            $order = Order::query()->create([
+                'user_id' => $userId, 'session_token' => $cart->session_token,
+                'status' => 'pending', 'total_amount' => $subtotal,
+                'discount_amount' => $discount,
+                'coupon_id' => $cart->coupon_code ? \\App\\Models\\Coupon::query()->where('code', $cart->coupon_code)->value('id') : null,
+                'payment_method' => 'usdt_bep20', 'payment_gateway' => 'manual_usdt_bep20',
+                'remaining_amount' => $amount, 'paid_from_wallet' => 0,
+            ]);
+            foreach ($cart->items as $item) {
+                $unitPrice = (int) $item->product->final_price;
+                OrderItem::query()->create([
+                    'order_id' => $order->id, 'product_id' => $item->product_id,
+                    'product_title' => $item->product->title, 'unit_price' => $unitPrice,
+                    'quantity' => $item->quantity, 'subtotal' => $unitPrice * (int) $item->quantity,
+                ]);
+            }
+            Payment::query()->create([
+                'order_id' => $order->id, 'user_id' => $userId,
+                'gateway' => 'manual_usdt_bep20', 'gateway_name' => 'USDT (BEP20)',
+                'network' => 'BEP20', 'amount' => $amount, 'status' => 'pending',
+                'review_status' => 'not_submitted',
+                'transaction_id' => 'BEP20-'.$order->id.'-'.Str::upper(Str::random(8)),
+                'meta' => ['source' => 'storefront-api', 'token' => 'USDT', 'chain_id' => 56],
+            ]);
+            $cart->items()->delete();
+            $cart->update(['status' => 'converted', 'discount' => 0, 'coupon_code' => null]);
+            return $order;
+        });
+
+        return response()->json(['message' => 'USDT BEP20 order created. Submit receipt and transaction hash for review.', 'data' => [
+            'order_id' => $order->id, 'amount' => $amount, 'currency' => 'USDT',
+            'network' => 'BNB Smart Chain (BEP20)', 'chain_id' => 56,
+            'receiving_address' => $address, 'payment_status' => 'pending',
+            'receipt_endpoint' => '/api/v1/orders/'.$order->id.'/payment-receipt',
+        ]], 201);
+    }
+
+    public function submitBep20Receipt(Request $request, int $orderId)
+    {
+        $data = $request->validate([
+            'receipt' => ['required', 'file', 'mimes:jpg,jpeg,png,pdf,webp', 'max:5120'],
+            'tx_hash' => ['required', 'string', 'regex:/^0x[a-fA-F0-9]{64}$/', 'max:66'],
+        ]);
+        $order = Order::query()->where('user_id', $request->user()->id)->findOrFail($orderId);
+        if ($order->payment_method !== 'usdt_bep20' || $order->status === 'paid') {
+            return response()->json(['message' => 'This order cannot accept a BEP20 receipt.'], 422);
+        }
+        $payment = $order->payments()->where('gateway', 'manual_usdt_bep20')->latest('id')->firstOrFail();
+        if ($payment->review_status === 'approved') {
+            return response()->json(['message' => 'Payment has already been approved.'], 422);
+        }
+        $path = $data['receipt']->store('payment-receipts/'.$order->id, 'private');
+        $payment->update([
+            'receipt_path' => $path, 'tx_hash' => strtolower($data['tx_hash']),
+            'transaction_id' => strtolower($data['tx_hash']), 'review_status' => 'submitted', 'status' => 'pending',
+        ]);
+        return response()->json(['message' => 'Receipt submitted. Download access will be enabled after admin approval.',
+            'data' => ['order_id' => $order->id, 'payment_id' => $payment->id, 'review_status' => 'submitted']], 201);
     }
 
     private function payWithWallet(Cart $cart, int $userId, int $subtotal, int $discount, int $amount)
