@@ -10,7 +10,7 @@ export default function CartPage() {
   const { cart, user, removeFromCart, applyCoupon, removeCoupon, checkout, setNotice, setLoginOpen } = useStore();
   const [coupon, setCoupon] = useState('');
   const [couponError, setCouponError] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'zarinpal' | 'wallet'>('zarinpal');
+  const [paymentMethod, setPaymentMethod] = useState<'zarinpal' | 'wallet' | 'usdt_bep20'>('zarinpal');
   const [loading, setLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const navigate = useNavigate();
@@ -42,7 +42,8 @@ export default function CartPage() {
       if (result.redirect) {
         window.location.assign(result.redirect);
       } else {
-        navigate(`/checkout/result?status=success&order_id=${result.orderId ?? ''}`);
+        if (result.payment) navigate(`/checkout/result?status=pending&order_id=${result.orderId ?? ''}`, { state: { payment: result.payment } });
+        else navigate(`/checkout/result?status=success&order_id=${result.orderId ?? ''}`);
       }
     } catch (error) {
       setCheckoutError(error instanceof Error ? error.message : 'پرداخت انجام نشد.');
@@ -195,6 +196,12 @@ export default function CartPage() {
                 <i />
               </label>
   
+              <label className={paymentMethod === 'usdt_bep20' ? 'selected' : ''}>
+                <input type="radio" name="payment" checked={paymentMethod === 'usdt_bep20'} onChange={() => setPaymentMethod('usdt_bep20')} />
+                <span className="payment-choice-icon wallet-icon"><Wallet size={17} /></span>
+                <span><b>USDT (BEP20)</b><small>BNB Smart Chain · receipt review</small></span><i />
+              </label>
+
               <label
                 className={`${paymentMethod === 'wallet' ? 'selected' : ''} ${
                   walletUnavailable ? 'wallet-unavailable' : ''
