@@ -76,6 +76,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::delete('/cart/coupon', [CartController::class, 'removeCoupon'])->name('cart.coupon.delete');
 
         Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
+        Route::post('/orders/{orderId}/payment-receipt', [CheckoutController::class, 'submitBep20Receipt'])->middleware('throttle:5,1')->name('orders.payment-receipt');
 
         Route::get('/account/overview', [AccountController::class, 'overview'])->name('account.overview');
         Route::get('/account/profile', [AccountController::class, 'profile'])->name('account.profile');
@@ -174,6 +175,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::put('/print-orders/{id}', [AdminController::class, 'updatePrintOrder'])->name('print-orders.update');
 
         Route::get('/payments', [AdminController::class, 'payments'])->name('payments.index');
+        Route::post('/payments/{id}/review', [AdminController::class, 'reviewBep20Payment'])->name('payments.review');
+        Route::get('/payments/{id}/receipt', [AdminController::class, 'downloadBep20Receipt'])->name('payments.receipt');
         Route::get('/settings', [AdminController::class, 'settings'])->name('settings.show');
         Route::put('/settings', [AdminController::class, 'updateSettings'])->name('settings.update');
     });
