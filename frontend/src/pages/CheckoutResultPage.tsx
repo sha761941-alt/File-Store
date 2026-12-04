@@ -1,6 +1,6 @@
 import { Check, CircleCheck, Home, LibraryBig, XCircle } from 'lucide-react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { api, apiErrorMessage } from '../lib/api';
 
 export default function CheckoutResultPage() {
@@ -17,7 +17,7 @@ export default function CheckoutResultPage() {
   const ref = params.get('ref');
   const success = status === 'success';
   const pending = status === 'pending' && !!payment;
-  async function submitReceipt(event: React.FormEvent<HTMLFormElement>) {
+  async function submitReceipt(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!payment || !receipt || !orderId) return;
     setUploading(true); setUploadError(''); setUploadMessage('');
