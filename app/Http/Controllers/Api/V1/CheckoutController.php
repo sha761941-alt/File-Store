@@ -158,6 +158,9 @@ class CheckoutController extends Controller
 
     private function createBep20Order(Cart $cart, int $userId, int $subtotal, int $discount, int $amount)
     {
+        if (!filter_var(env('USDT_BEP20_ENABLED', false), FILTER_VALIDATE_BOOLEAN)) {
+            return response()->json(['message' => 'USDT BEP20 payments are currently disabled.'], 503);
+        }
         $address = (string) env('USDT_BEP20_RECEIVING_ADDRESS', '');
         $tomanPerUsdt = (float) env('USDT_BEP20_TOMAN_PER_USDT', 0);
         if (!preg_match('/^0x[a-fA-F0-9]{40}$/', $address)) {
@@ -215,6 +218,10 @@ class CheckoutController extends Controller
             'receipt' => ['required', 'file', 'mimes:jpg,jpeg,png,pdf,webp', 'max:5120'],
             'tx_hash' => ['required', 'string', 'regex:/^0x[a-fA-F0-9]{64}$/', 'max:66'],
         ]);
+        $normalizedHash = strtolower($data['tx_hash']);
+        if (Payment::query()->where('tx_hash', $normalizedHash)->exists()) {
+            return response()->json(['message' => 'This transaction hash has already been submitted.'], 422);
+        }
         $order = Order::query()->where('user_id', $request->user()->id)->findOrFail($orderId);
         if ($order->payment_method !== 'usdt_bep20' || $order->status === 'paid') {
             return response()->json(['message' => 'This order cannot accept a BEP20 receipt.'], 422);
@@ -225,8 +232,8 @@ class CheckoutController extends Controller
         }
         $path = $data['receipt']->store('payment-receipts/'.$order->id, 'private');
         $payment->update([
-            'receipt_path' => $path, 'tx_hash' => strtolower($data['tx_hash']),
-            'transaction_id' => strtolower($data['tx_hash']), 'review_status' => 'submitted', 'status' => 'pending',
+            'receipt_path' => $path, 'tx_hash' => $normalizedHash,
+            'transaction_id' => $normalizedHash, 'review_status' => 'submitted', 'status' => 'pending',
         ]);
         return response()->json(['message' => 'Receipt submitted. Download access will be enabled after admin approval.',
             'data' => ['order_id' => $order->id, 'payment_id' => $payment->id, 'review_status' => 'submitted']], 201);
